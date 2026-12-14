@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require 'json'
+
 require_relative 'client/models'
+require_relative 'payout_signature'
 
 module Kvell
   class Client
@@ -43,7 +46,7 @@ module Kvell
       response = http_post(
         CHECK_PAYMENT_POSSIBILITY_PATH,
         headers: headers,
-        params: params,
+        body: params.to_json,
       )
 
       Responses::CheckPaymentPossibility.new(JSON.parse(response.body))
@@ -66,16 +69,20 @@ module Kvell
       Responses::CheckPaymentPossibilityStatus.new(JSON.parse(response.body))
     end
 
+    # Выплата. Подпись по схеме Kvell::PayoutSignature: RSA, если задан payout_private_key,
+    # иначе прежняя
+    #
     # @param params [Kvell::Requests::Pay]
     #
     # @return [Kvell::Responses::Pay]
     #
+    # @raise [ArgumentError] payout_private_key задан, но это не закрытый RSA-ключ
+    #
     def pay(params)
-      headers = {
-        'X-Api-Key' => api_key,
-        'X-Signature' => payment_signature_header(params),
-      }
-      response = http_post(PAY_PATH, headers: headers, params: params)
+      # Тело сериализуется один раз: подписывается ровно та строка, что уходит в API
+      body = params.to_json
+      headers = { 'X-Api-Key' => api_key, 'X-Signature' => payout_signature.call(body) }
+      response = http_post(PAY_PATH, headers: headers, body: body)
 
       Responses::Pay.new(JSON.parse(response.body))
     end
@@ -100,6 +107,9 @@ module Kvell
     def fetch_order(transaction)
       Responses::Order.new(get_by_transaction(ORDER_PATH, transaction))
     end
+
+    # Ключи и закрытый ключ выплат в консоли и логах не показываются
+    def inspect = "#<#{self.class.name} api_endpoint=#{api_endpoint.inspect}>"
 
     private
 
@@ -148,15 +158,15 @@ module Kvell
       Digest::SHA256.hexdigest("#{api_key}#{data.values.join}#{secret_key}")
     end
 
-    def payment_signature_header(data)
-      Digest::SHA256.hexdigest("#{api_key}#{data.to_json}#{payout_secret_key}")
+    def payout_signature
+      @payout_signature ||= PayoutSignature.new(**options.slice(*PayoutSignature::OPTIONS))
     end
 
-    def http_post(resource, params:, headers: {})
+    def http_post(resource, body:, headers: {})
       connection.post do |request|
         request.url(resource)
         request.headers.merge!(headers)
-        request.body = params.to_json
+        request.body = body
       end
     end
 
