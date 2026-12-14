@@ -12,6 +12,8 @@ module Kvell
           property :transaction, required: true
           property :description, required: true
           property :customer
+          # true — Kvell сверяет переданное ФИО с ФИО получателя в НСПК
+          property :fio_check
         end
       end
     end
